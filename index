@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PERT Exam Solver (Corrected)</title>
+    <style>
+        :root { --primary: #2c3e50; --accent: #27ae60; --bg: #f4f6f7; --card: #ffffff; --highlight: #e67e22; }
+        body { font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background: var(--bg); color: var(--primary); padding: 20px; max-width: 1200px; margin: 0 auto; line-height: 1.5; }
+        
+        h1 { border-bottom: 4px solid var(--accent); padding-bottom: 10px; margin-bottom: 20px; color: var(--primary); }
+        
+        .grid { display: grid; grid-template-columns: 300px 1fr; gap: 20px; }
+        .card { background: var(--card); padding: 20px; border-radius: 6px; box-shadow: 0 2px 5px rgba(0,0,0,0.08); border: 1px solid #e0e0e0; }
+        .full { grid-column: 1 / -1; }
+
+        label { font-weight: bold; display: block; margin-bottom: 6px; font-size: 0.9em; color: #555; }
+        input[type="text"], input[type="number"], textarea { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; font-family: inherit; margin-bottom: 15px; }
+        textarea { height: 180px; font-family: monospace; resize: vertical; }
+        
+        button { background: var(--accent); color: white; border: none; padding: 14px; border-radius: 4px; font-weight: bold; cursor: pointer; width: 100%; font-size: 1.1em; transition: 0.2s; text-transform: uppercase; letter-spacing: 0.5px; }
+        button:hover { background: #219150; }
+
+        .path-input { border: 2px solid var(--highlight) !important; background: #fffdf0; color: #d35400; font-weight: bold; }
+
+        /* Results Dashboard */
+        .results-bar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px; margin-bottom: 25px; }
+        .metric { background: white; padding: 15px; border-radius: 6px; border: 1px solid #eee; text-align: center; box-shadow: 0 2px 4px rgba(0,0,0,0.03); }
+        .metric-val { display: block; font-size: 2em; font-weight: bold; color: var(--accent); }
+        .metric-lbl { font-size: 0.85em; text-transform: uppercase; color: #888; letter-spacing: 0.5px; margin-top: 5px; }
+        
+        /* Specific Answers */
+        .answers-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+        .answer-box { background: #e8f8f5; border: 1px solid #a2d9ce; padding: 20px; border-radius: 6px; position: relative; }
+        .answer-val { font-size: 2.2em; font-weight: bold; color: #16a085; display: block; margin-top: 10px; }
+        .answer-label { font-weight: bold; color: #555; font-size: 1.1em; }
+
+        /* Table */
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.95em; }
+        th { background: #34495e; color: white; padding: 12px; text-align: left; }
+        td { border-bottom: 1px solid #eee; padding: 10px; }
+        tr:nth-child(even) { background: #f9f9f9; }
+        tr.critical { background-color: #fef9e7; font-weight: bold; border-left: 5px solid var(--highlight); }
+        tr.assigned { background-color: #e8f8f5; border-left: 5px solid var(--accent); } /* Highlight for manually assigned path */
+    </style>
+</head>
+<body>
+
+    <h1>PERT Exam Solver</h1>
+
+    <div class="grid">
+        <div class="card">
+            <h3>1. Configuration</h3>
+            
+            <label>Uncertainty Deviation (%)</label>
+            <input type="number" id="deviation" value="64">
+            
+            <label style="color:var(--highlight);">Assigned Critical Path (Optional)</label>
+            <input type="text" id="manualCP" class="path-input" placeholder="e.g. A-F-G-H-J">
+            <small style="display:block; margin-top:-12px; margin-bottom:15px; color:#888;">If set, stats are calculated for THIS path only.</small>
+
+            <label>Target Day (X)</label>
+            <input type="number" id="targetX" value="26.24">
+            
+            <label>Target Probability % (Y)</label>
+            <input type="number" id="targetY" value="82">
+
+            <button onclick="runAnalysis()">CALCULATE</button>
+        </div>
+
+        <div class="card">
+            <h3>2. Paste Data</h3>
+            <label>Format: Name | Predecessors | Duration</label>
+            <textarea id="rawInput" placeholder="A	-	8&#10;B	A	2&#10;F	A	5..."></textarea>
+            <div id="previewMsg" style="margin-top:10px; color:green; font-weight:bold;"></div>
+        </div>
+
+        <div class="card full" id="outputSection" style="display:none;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
+                <h3 style="margin:0;">3. Analysis Results</h3>
+                <span id="path-mode-badge" style="background:#eee; padding:5px 10px; border-radius:4px; font-size:0.9em; font-weight:bold;"></span>
+            </div>
+
+            <div class="results-bar">
+                <div class="metric">
+                    <span class="metric-val" id="out-mean">0.00</span>
+                    <span class="metric-lbl">Path Mean</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-val" id="out-var">0.00</span>
+                    <span class="metric-lbl">Path Variance</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-val" id="out-std">0.00</span>
+                    <span class="metric-lbl">Std Deviation</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-val" id="out-z" style="color:#7f8c8d;">0.00</span>
+                    <span class="metric-lbl">Z-Score (for X)</span>
+                </div>
+            </div>
+
+            <div class="answers-grid">
+                <div class="answer-box">
+                    <div class="answer-label">Prob. of finishing by <span id="lbl-x">X</span> days</div>
+                    <span class="answer-val" id="ans-x">0%</span>
+                </div>
+                <div class="answer-box">
+                    <div class="answer-label">Duration for <span id="lbl-y">Y</span>% confidence</div>
+                    <span class="answer-val" id="ans-y">0.00</span>
+                </div>
+            </div>
+
+            <h4 style="margin-top:30px; border-bottom:1px solid #eee; padding-bottom:5px;">Detailed Calculation Table</h4>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Activity</th>
+                        <th>Min (a)</th>
+                        <th>Mode (m)</th>
+                        <th>Max (b)</th>
+                        <th>Mean</th>
+                        <th>Var</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody id="tableBody"></tbody>
+            </table>
+        </div>
+    </div>
+
+<script>
+    function parseLine(line) {
+        let parts = line.split(/\t+| {2,}|,/).map(p => p.trim()).filter(p => p !== "");
+        if (parts.length < 2) return null;
+        
+        let duration = parseFloat(parts[parts.length - 1]);
+        if (isNaN(duration)) return null;
+
+        let name = parts[0];
+        let predsRaw = (parts.length >= 3) ? parts.slice(1, parts.length - 1).join(",") : "";
+        let preds = (predsRaw && predsRaw !== "-") ? predsRaw.split(/[, ]+/).filter(p=>p) : [];
+
+        return { id: name, preds: preds, m: duration, predsStr: predsRaw || "-" };
+    }
+
+    function runAnalysis() {
+        // 1. Get Inputs
+        const text = document.getElementById('rawInput').value;
+        const devPercent = parseFloat(document.getElementById('deviation').value) || 0;
+        const targetX = parseFloat(document.getElementById('targetX').value);
+        const targetY = parseFloat(document.getElementById('targetY').value);
+        const manualCPStr = document.getElementById('manualCP').value.trim();
+
+        const devFactor = devPercent / 100;
+
+        // 2. Parse Tasks
+        const tasks = {};
+        const taskIds = [];
+        
+        text.split('\n').forEach(line => {
+            const p = parseLine(line);
+            if (p) {
+                // PERT Calculations
+                const a = p.m * (1 - devFactor);
+                const b = p.m * (1 + devFactor);
+                const mean = (a + 4 * p.m + b) / 6;
+                const variance = Math.pow((b - a) / 6, 2);
+
+                tasks[p.id] = { ...p, a, b, mean, variance, es:0, ef:0, ls:0, lf:0, isCritical: false, inAssignedPath: false, successors: [] };
+                taskIds.push(p.id);
+            }
+        });
+
+        if (taskIds.length === 0) { alert("No valid data found!"); return; }
+
+        // 3. Build Graph & CPM (Forward/Backward Pass) - Needed for 'Automatic' Critical Path
+        taskIds.forEach(id => {
+            tasks[id].preds.forEach(pid => { if(tasks[pid]) tasks[pid].successors.push(id); });
+        });
+
+        // Forward
+        for (let i = 0; i < taskIds.length * 2; i++) {
+            taskIds.forEach(id => {
+                const t = tasks[id];
+                let maxEF = 0;
+                t.preds.forEach(pid => { if(tasks[pid]) maxEF = Math.max(maxEF, tasks[pid].ef); });
+                t.es = maxEF;
+                t.ef = t.es + t.mean;
+            });
+        }
+        const projDur = Math.max(...taskIds.map(id => tasks[id].ef));
+
+        // Backward
+        taskIds.forEach(id => tasks[id].lf = projDur);
+        for (let i = 0; i < taskIds.length * 2; i++) {
+            taskIds.forEach(id => {
+                const t = tasks[id];
+                if (t.successors.length > 0) {
+                    let minLS = Infinity;
+                    t.successors.forEach(sid => { if(tasks[sid]) minLS = Math.min(minLS, tasks[sid].ls); });
+                    t.lf = minLS;
+                }
+                t.ls = t.lf - t.mean;
+            });
+        }
+
+        // 4. Determine Active Path (Manual vs Auto)
+        let activePathIds = [];
+        let isManual = false;
+
+        if (manualCPStr.length > 0) {
+            // Manual Mode
+            isManual = true;
+            // Parse manual string (allow A-B-C or A,B,C or A B C)
+            activePathIds = manualCPStr.split(/[-,\s]+/).map(s => s.trim()).filter(s => tasks[s]);
+            
+            if (activePathIds.length === 0) {
+                alert("Assigned Critical Path ids not found in data!");
+                return;
+            }
+            // Mark for table
+            activePathIds.forEach(id => tasks[id].inAssignedPath = true);
+        } else {
+            // Auto Mode (Zero Float)
+            taskIds.forEach(id => {
+                if (Math.abs(tasks[id].ls - tasks[id].es) < 0.001) {
+                    tasks[id].isCritical = true;
+                    activePathIds.push(id);
+                }
+            });
+        }
+
+        // 5. Calculate Stats based on Active Path
+        let pathMean = 0;
+        let pathVar = 0;
+
+        activePathIds.forEach(id => {
+            pathMean += tasks[id].mean;
+            pathVar += tasks[id].variance;
+        });
+
+        const stdDev = Math.sqrt(pathVar);
+
+        // 6. Final Calculations
+        // Z-Score for X
+        let zScore = 0;
+        let prob = 0;
+        if (stdDev > 0) {
+            zScore = (targetX - pathMean) / stdDev;
+            prob = cumulativeNormal(zScore);
+        } else {
+            prob = (targetX >= pathMean) ? 1 : 0;
+        }
+
+        // Duration for Y%
+        let targetZ = inverseNormal(targetY / 100);
+        let durationY = pathMean + (targetZ * stdDev);
+
+        // 7. Render
+        document.getElementById('outputSection').style.display = 'block';
+        
+        // Badge
+        const badge = document.getElementById('path-mode-badge');
+        badge.innerText = isManual ? "Using Assigned Path: " + activePathIds.join('-') : "Using Calculated Critical Path";
+        badge.style.color = isManual ? "#d35400" : "#27ae60";
+        badge.style.background = isManual ? "#fffdf0" : "#e8f8f5";
+        badge.style.border = isManual ? "1px solid #e67e22" : "1px solid #2ecc71";
+
+        // Metrics
+        document.getElementById('out-mean').innerText = pathMean.toFixed(2);
+        document.getElementById('out-var').innerText = pathVar.toFixed(2);
+        document.getElementById('out-std').innerText = stdDev.toFixed(2);
+        document.getElementById('out-z').innerText = zScore.toFixed(2);
+
+        // Answers
+        document.getElementById('lbl-x').innerText = targetX;
+        document.getElementById('ans-x').innerText = (prob * 100).toFixed(2) + "%";
+        document.getElementById('lbl-y').innerText = targetY;
+        document.getElementById('ans-y').innerText = durationY.toFixed(2); // Should match 27.58
+
+        // Table
+        const tbody = document.getElementById('tableBody');
+        tbody.innerHTML = "";
+        taskIds.forEach(id => {
+            const t = tasks[id];
+            const tr = document.createElement('tr');
+            
+            // Highlight logic
+            if (isManual) {
+                if (t.inAssignedPath) tr.className = "assigned";
+            } else {
+                if (t.isCritical) tr.className = "critical";
+            }
+
+            tr.innerHTML = `
+                <td><b>${t.id}</b></td>
+                <td>${t.a.toFixed(2)}</td>
+                <td>${t.m.toFixed(2)}</td>
+                <td>${t.b.toFixed(2)}</td>
+                <td>${t.mean.toFixed(2)}</td>
+                <td>${t.variance.toFixed(2)}</td>
+                <td>${(isManual && t.inAssignedPath) ? "ASSIGNED" : (t.isCritical ? "Auto-Critical" : "")}</td>
+            `;
+            tbody.appendChild(tr);
+        });
+    }
+
+    // --- Math Functions ---
+    function cumulativeNormal(z) {
+        if (z < -6.5) return 0.0; if (z > 6.5) return 1.0;
+        var factK = 1, sum = 0, term = 1, k = 0, loopStop = Math.exp(-23);
+        while(Math.abs(term) > loopStop) {
+            term = .3989422804 * Math.pow(-1,k) * Math.pow(z,k) / (2*k+1) / Math.pow(2,k) * Math.pow(z,k+1) / factK;
+            sum += term; k++; factK *= k;
+        }
+        return 0.5 + sum;
+    }
+
+    function inverseNormal(p) {
+        if (p <= 0 || p >= 1) return 0;
+        var a1 = -39.6968302866538, a2 = 220.946098424521, a3 = -275.928510446969;
+        var a4 = 138.357751867269, a5 = -30.6647980661472, a6 = 2.50662827745924;
+        var b1 = -54.4760987982241, b2 = 161.585836858041, b3 = -155.698979859887;
+        var b4 = 66.8013118877197, b5 = -13.2806815528857, c1 = -7.78489400243029e-03;
+        var c2 = -0.322396458041136, c3 = -2.40075827716184, c4 = -2.54973253934373;
+        var c5 = 4.37466414146497, c6 = 2.93816398269878, d1 = 7.78469570904146e-03;
+        var d2 = 0.322467129070039, d3 = 2.445134137143, d4 = 3.75440866190742;
+        var q = p - 0.5; var r, x;
+        if (Math.abs(q) <= 0.42) {
+            r = q * q; x = q * (((a1 * r + a2) * r + a3) * r + a4) * r + a5 * r + a6 / ((((b1 * r + b2) * r + b3) * r + b4) * r + b5 * r + 1);
+        } else {
+            r = p; if (q > 0) r = 1 - p; r = Math.sqrt(-Math.log(r));
+            x = (((c1 * r + c2) * r + c3) * r + c4) * r + c5 * r + c6 / ((((d1 * r + d2) * r + d3) * r + d4) * r + 1);
+            if (q < 0) x = -x;
+        }
+        return x;
+    }
+</script>
+
+</body>
+</html>
